@@ -209,7 +209,7 @@ td.empty{color:#CCC;text-align:center}
     <div class="card">
       <h2>제출물 <span class="muted" id="subCount"></span></h2>
       <p class="sub">학생이 활동에서 적어 낸 답이다. <b>들어오는 대로 바뀐다</b>(새로 읽기를 누르지 않아도 된다). 학생이 고쳐 다시 내면 마지막 것만 남는다. 위의 강좌·시범 계정 걸러 보기가 함께 걸린다.</p>
-      <div class="row2" style="margin:0 0 10px">활동 <select id="subApp"></select> <input class="search" id="subQ" placeholder="학번·이름으로 찾기"> <label><input type="checkbox" id="subMissing"> 안 낸 학생만</label> <button class="small ghost" id="subCsv">CSV 내려받기</button></div>
+      <div class="row2" style="margin:0 0 10px">활동 <select id="subApp"></select> <input class="search" id="subQ" placeholder="학번·이름으로 찾기"> <label><input type="checkbox" id="subMissing"> 안 낸 학생만</label> <button class="small primary" id="subCsvAlias">가명 CSV 받기</button> <button class="small ghost" id="subCsv">실명 CSV 받기</button></div>
       <div id="subList" class="muted">아직 들어온 제출물이 없다.</div>
     </div>
   </div>
@@ -750,6 +750,32 @@ function exportRows(sum, roster, real){
   });
   return out;
 }
+/* 학생이 쓴 글 속의 명단 이름·학번 → ○○○ (이름은 글자 사이를 띄어 쓴 것도 · 성을 뺀 이름과 별명은 못 가린다) */
+function maskText(v, roster){
+  var s = String(v == null ? '' : v), names = {}, ids = Object.keys(roster || {});
+  if (s.normalize) s = s.normalize('NFC');
+  ids.forEach(function(id){ var n = normName(roster[id] && roster[id].name); if (n.length >= 2 && roster[id].grp !== TEST_GRP) names[n] = 1; });
+  Object.keys(names).sort(function(a, b){ return b.length - a.length; }).forEach(function(n){
+    var cs = n.split('').map(function(c){ return c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); });
+    s = s.replace(new RegExp(cs.join(n.length >= 3 ? '\\s*' : ''), 'g'), '○○○');
+  });
+  ids.forEach(function(id){ s = s.replace(new RegExp('(^|\\D)' + id + '(?!\\d)', 'g'), '$1○○○'); });
+  return s;
+}
+/* 제출물 표 — rows = [{id, a, t}] · qs = [{k, t}]. 가명본은 학번·이름 열이 없고 가명 코드 순서 · 글 속 이름도 가린다 */
+function exportSubs(rows, qs, roster, real, fmt){
+  var head = (real ? ['학번', '이름', '강좌'] : ['가명코드', '가명', '강좌']).concat(['제출 시각'], qs.map(function(x){ return x.t; }));
+  var list = real ? rows : rows.slice().sort(function(a, b){
+    var ra = roster[a.id] || {}, rb = roster[b.id] || {};
+    return (ra.code ? 0 : 1) - (rb.code ? 0 : 1) || String(ra.grp).localeCompare(String(rb.grp)) || codeNum(ra.code) - codeNum(rb.code);
+  });
+  return [head].concat(list.map(function(r){
+    var ro = roster[r.id] || { name: '', grp: '', code: '(명단 밖)', alias: '' };
+    return (real ? [r.id, ro.name, ro.grp] : [ro.code, ro.alias, ro.grp]).concat([r.t ? fmt(r.t) : '안 냄'], qs.map(function(x){
+      var v = r.a ? (r.a[x.k] || '') : ''; return real ? v : maskText(v, roster);
+    }));
+  }));
+}
 /* ▲ 계산 */
 </script>
 
@@ -886,13 +912,16 @@ function renderSubs(){
 }
 $('subApp').onchange = renderSubs; $('subQ').oninput = renderSubs; $('subMissing').onchange = renderSubs;
 ['fGrp', 'fTest'].forEach(function(id){ $(id).addEventListener('change', renderSubs); });
-$('subCsv').onclick = function(){
+function subCsv(real){
   var app = $('subApp').value, rows = subRows(app), qs = subQs(app, {});
   var all = {}; rows.forEach(function(r){ Object.keys(r.a || {}).forEach(function(k){ if (String(r.a[k] || '').trim()) all[k] = 'x'; }); });
   qs = subQs(app, all);   /* 누구든 낸 칸은 모두 열로 */
-  var out = [['학번', '이름', '강좌', '제출 시각'].concat(qs.map(function(x){ return x.t; }))];
-  rows.forEach(function(r){ var ro = DATA.roster[r.id]; out.push([r.id, ro ? ro.name : '', ro ? ro.grp : '', r.t ? fmtT(r.t) : '안 냄'].concat(qs.map(function(x){ return r.a ? (r.a[x.k] || '') : ''; }))); });
-  download('제출물_' + app + '_' + stamp() + '.csv', toCsv(out));
+  download((real ? '실명기록_제출물_' : '제출물_가명_') + app + '_' + stamp() + '.csv', toCsv(exportSubs(rows, qs, DATA.roster, real, fmtT)));
+}
+$('subCsvAlias').onclick = function(){ subCsv(false); };
+$('subCsv').onclick = function(){
+  if (!confirm('학번·실명이 들어간 파일을 받으시겠습니까?\n(이 파일은 Claude 에게 주지 않습니다)')) return;
+  subCsv(true);
 };
 
 /* ── 보유 기한 띠 ── */
